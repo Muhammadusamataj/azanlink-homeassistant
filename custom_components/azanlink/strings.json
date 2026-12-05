@@ -1,0 +1,72 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect AzanLink",
+        "description": "On azanlink.live/account → Android & Nest press “Connect a phone” and type the 6-character code here.",
+        "data": {
+          "code": "Code"
+        }
+      }
+    },
+    "error": {
+      "bad_code": "The code has 6 letters and numbers.",
+      "code_rejected": "That code didn't work — make a new one on azanlink.live/account.",
+      "cannot_connect": "Couldn't reach azanlink.live."
+    },
+    "abort": {
+      "reauth_successful": "Connected again."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Play by itself",
+        "description": "Choose speakers to play the azan and schedules on. Leave empty to use only the sensors and the azanlink_event in your own automations.",
+        "data": {
+          "media_players": "Speakers",
+          "volume": "Volume during the azan (0 = don't change)",
+          "play_types": "What to play"
+        }
+      }
+    }
+  },
+  "selector": {
+    "play_types": {
+      "options": {
+        "azan": "Azan (with dua and before-azan surahs)",
+        "schedule": "Quran & adhkar schedules"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "next_azan": {
+        "name": "Next azan"
+      },
+      "next_event": {
+        "name": "Next event"
+      },
+      "fajr": {
+        "name": "Fajr"
+      },
+      "dhuhr": {
+        "name": "Dhuhr"
+      },
+      "asr": {
+        "name": "Asr"
+      },
+      "maghrib": {
+        "name": "Maghrib"
+      },
+      "isha": {
+        "name": "Isha"
+      }
+    },
+    "binary_sensor": {
+      "azan_playing": {
+        "name": "Azan playing"
+      }
+    }
+  }
+}
