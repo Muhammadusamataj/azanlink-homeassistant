@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import logging
+import time
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
@@ -51,17 +52,13 @@ class AzanLinkCoordinator(DataUpdateCoordinator[Plan]):
             raw = await api.fetch_plan(session, self.entry.data[CONF_TOKEN])
         except api.NotConnected as err:
             raise ConfigEntryAuthFailed("The connection was removed on azanlink.live") from err
+        except api.AzanLinkError as err:
+            if err.status is not None and 400 <= err.status < 500 and err.status != 429:
+                # A permanent refusal (blocked, endpoint moved): show it instead of hiding it as "offline".
+                raise UpdateFailed(str(err)) from err
+            return self._use_saved_plan(err)
         except Exception as err:  # noqa: BLE001 — offline, DNS, timeouts: keep the saved plan
-            if self._raw is not None:
-                try:
-                    plan = parse_plan(self._raw)
-                except Exception:  # noqa: BLE001
-                    self._raw = None
-                else:
-                    _LOGGER.warning("AzanLink: using the saved plan (%s)", err)
-                    self._schedule(plan)
-                    return plan
-            raise UpdateFailed(str(err)) from err
+            return self._use_saved_plan(err)
         try:
             plan = parse_plan(raw)
         except Exception as err:  # noqa: BLE001
@@ -71,8 +68,26 @@ class AzanLinkCoordinator(DataUpdateCoordinator[Plan]):
             raise UpdateFailed("The server returned an empty plan")
         self._raw = raw
         await self._store.async_save(raw)
-        self._schedule(plan)
+        after = raw.get("refreshAfter")
+        if isinstance(after, (int, float)):
+            # The server says when the plan may have changed: poll then, not more often than hourly.
+            self.update_interval = timedelta(seconds=max(3600, min(6 * 3600, after / 1000 - time.time())))
+        if plan != self.data:  # same plan, same timers: no need to cancel and recreate them
+            self._schedule(plan)
         return plan
+
+    def _use_saved_plan(self, err: Exception) -> Plan:
+        """Offline or a server error: keep the week already saved on disk."""
+        if self._raw is not None:
+            try:
+                plan = parse_plan(self._raw)
+            except Exception:  # noqa: BLE001
+                self._raw = None
+            else:
+                _LOGGER.warning("AzanLink: using the saved plan (%s)", err)
+                self._schedule(plan)
+                return plan
+        raise UpdateFailed(str(err)) from err
 
     # ---- timers ---------------------------------------------------------------------------
 
