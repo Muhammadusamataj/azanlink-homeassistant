@@ -38,8 +38,12 @@ class AzanLinkConfigFlow(ConfigFlow, domain=DOMAIN):
             else:
                 try:
                     token = await api.pair(async_get_clientsession(self.hass), code)
-                except api.AzanLinkError:
-                    errors["code"] = "code_rejected"
+                except api.AzanLinkError as err:
+                    # Only a rejected code (400) means the code itself was wrong; a 5xx or a
+                    # timeout means the server is down and the code may still be fine.
+                    errors["code" if err.status == 400 else "base"] = (
+                        "code_rejected" if err.status == 400 else "cannot_connect"
+                    )
                 except Exception:  # noqa: BLE001
                     errors["base"] = "cannot_connect"
                 else:
@@ -64,7 +68,9 @@ class AzanLinkOptionsFlow(OptionsFlow):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
             return self.async_create_entry(data=user_input)
-        current = self.config_entry.options
+        # Version-proof: older HA OptionsFlow has no config_entry, newer ones do.
+        entry = getattr(self, "config_entry", None) or self.hass.config_entries.async_get_entry(self.handler)
+        current = entry.options if entry else {}
         schema = vol.Schema(
             {
                 vol.Optional(CONF_PLAYERS, default=current.get(CONF_PLAYERS, [])): EntitySelector(

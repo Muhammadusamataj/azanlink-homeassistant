@@ -29,11 +29,20 @@ class AzanPlayingSensor(CoordinatorEntity[AzanLinkCoordinator], BinarySensorEnti
         self._attr_device_info = device_info(coordinator.entry.entry_id, coordinator.data.place if coordinator.data else None)
         self._until: datetime | None = None
         self._prayer: str | None = None
+        self._unsub_later = None
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         self.coordinator.listeners_fired.append(self._fired)
-        self.async_on_remove(lambda: self.coordinator.listeners_fired.remove(self._fired))
+        self.async_on_remove(self._remove_listener)
+
+    @callback
+    def _remove_listener(self) -> None:
+        if self._fired in self.coordinator.listeners_fired:
+            self.coordinator.listeners_fired.remove(self._fired)
+        if self._unsub_later is not None:
+            self._unsub_later()
+            self._unsub_later = None
 
     @callback
     def _fired(self, event) -> None:
@@ -42,7 +51,14 @@ class AzanPlayingSensor(CoordinatorEntity[AzanLinkCoordinator], BinarySensorEnti
         self._until = datetime.now(timezone.utc) + timedelta(minutes=AZAN_ON_MINUTES)
         self._prayer = event.prayer
         self.async_write_ha_state()
-        async_call_later(self.hass, AZAN_ON_MINUTES * 60 + 1, lambda _now: self.async_write_ha_state())
+        if self._unsub_later is not None:
+            self._unsub_later()
+        self._unsub_later = async_call_later(self.hass, AZAN_ON_MINUTES * 60 + 1, self._clear)
+
+    @callback
+    def _clear(self, _now) -> None:
+        self._unsub_later = None
+        self.async_write_ha_state()
 
     @property
     def is_on(self) -> bool:

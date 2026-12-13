@@ -24,7 +24,7 @@ class AzanLinkCoordinator(DataUpdateCoordinator[Plan]):
     """Fetches the plan every hour; on a failed fetch the saved plan keeps the azan going."""
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
-        super().__init__(hass, _LOGGER, name=DOMAIN, update_interval=timedelta(minutes=REFRESH_MINUTES))
+        super().__init__(hass, _LOGGER, name=DOMAIN, update_interval=timedelta(minutes=REFRESH_MINUTES), config_entry=entry)
         self.entry = entry
         self._store: Store[dict] = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.plan")
         self._raw: dict | None = None
@@ -36,8 +36,12 @@ class AzanLinkCoordinator(DataUpdateCoordinator[Plan]):
         """Start from the plan saved on disk (works with no internet at all)."""
         saved = await self._store.async_load()
         if saved:
+            try:
+                plan = parse_plan(saved)
+            except Exception:  # noqa: BLE001 — a corrupt saved plan must not block every startup
+                _LOGGER.warning("AzanLink: the saved plan is unreadable, fetching a new one")
+                return
             self._raw = saved
-            plan = parse_plan(saved)
             self._schedule(plan)  # alarms from the saved plan, even if the next fetch fails
             self.async_set_updated_data(plan)
 
@@ -49,14 +53,24 @@ class AzanLinkCoordinator(DataUpdateCoordinator[Plan]):
             raise ConfigEntryAuthFailed("The connection was removed on azanlink.live") from err
         except Exception as err:  # noqa: BLE001 — offline, DNS, timeouts: keep the saved plan
             if self._raw is not None:
-                _LOGGER.warning("AzanLink: using the saved plan (%s)", err)
-                plan = parse_plan(self._raw)
-                self._schedule(plan)
-                return plan
+                try:
+                    plan = parse_plan(self._raw)
+                except Exception:  # noqa: BLE001
+                    self._raw = None
+                else:
+                    _LOGGER.warning("AzanLink: using the saved plan (%s)", err)
+                    self._schedule(plan)
+                    return plan
             raise UpdateFailed(str(err)) from err
+        try:
+            plan = parse_plan(raw)
+        except Exception as err:  # noqa: BLE001
+            raise UpdateFailed(f"Unreadable plan: {err}") from err
+        if not plan.events and not plan.days and not plan.needs_setup:
+            # Validate before saving: an empty answer must keep the previous plan and timers.
+            raise UpdateFailed("The server returned an empty plan")
         self._raw = raw
         await self._store.async_save(raw)
-        plan = parse_plan(raw)
         self._schedule(plan)
         return plan
 

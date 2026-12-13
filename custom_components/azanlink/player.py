@@ -17,7 +17,12 @@ RESTORE_AFTER_S = 3 * 3600  # give up waiting for the end after 3 hours
 
 async def play_on(hass: HomeAssistant, players: list[str], items: list[AudioItem], volume_percent: int) -> None:
     """Every chosen speaker plays the items in order; volume 0 = leave it as it is."""
-    await asyncio.gather(*(_play_one(hass, player, items, volume_percent) for player in players), return_exceptions=True)
+    results = await asyncio.gather(
+        *(_play_one(hass, player, items, volume_percent) for player in players), return_exceptions=True
+    )
+    for result in results:
+        if isinstance(result, Exception):
+            _LOGGER.warning("AzanLink: playback failed: %s", result)
 
 
 async def _play_one(hass: HomeAssistant, player: str, items: list[AudioItem], volume_percent: int) -> None:
@@ -53,7 +58,10 @@ async def _play_one(hass: HomeAssistant, player: str, items: list[AudioItem], vo
 def _restore_when_done(hass: HomeAssistant, player: str, volume: float) -> None:
     """Puts the old volume back once the speaker stops playing (or after 3 hours)."""
     unsubs = []
-    started = {"playing": False}
+    # The speaker may already be playing by now (the play_media calls above are blocking), so
+    # seed from its current state - otherwise the old volume is only restored after 3 hours.
+    now = hass.states.get(player)
+    started = {"playing": bool(now and now.state == STATE_PLAYING)}
 
     async def restore() -> None:
         for unsub in unsubs:
